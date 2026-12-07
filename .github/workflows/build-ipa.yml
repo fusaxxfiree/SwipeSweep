@@ -1,0 +1,49 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch: # Permette di avviare la build manualmente con un clic
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Rileva progetto o workspace Xcode
+        id: xcode_vars
+        run: |
+          if ls *.xcworkspace 1> /dev/null 2>&1; then
+            WS=$(ls *.xcworkspace | head -n 1)
+            SCHEME=$(xcodebuild -list -workspace "$WS" | awk '/Schemes:/{getline; gsub(/^[ \t]+/, ""); print; exit}')
+            echo "BUILD_FLAG=-workspace \"$WS\" -scheme \"$SCHEME\"" >> $GITHUB_ENV
+          else
+            PROJ=$(ls *.xcodeproj | head -n 1)
+            SCHEME=$(xcodebuild -list -project "$PROJ" | awk '/Schemes:/{getline; gsub(/^[ \t]+/, ""); print; exit}')
+            echo "BUILD_FLAG=-project \"$PROJ\" -scheme \"$SCHEME\"" >> $GITHUB_ENV
+          fi
+
+      - name: Compila archivio senza firma
+        run: |
+          eval xcodebuild $BUILD_FLAG \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            archive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Impacchetta in file IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -r "$RUNNER_TEMP/App.xcarchive/Products/Applications/"*.app "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -qr "SwipeSweep.ipa" Payload
+
+      - name: Carica file IPA negli Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SwipeSweep-IPA
+          path: ${{ runner.temp }}/SwipeSweep.ipa
